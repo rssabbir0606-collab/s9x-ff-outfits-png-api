@@ -6,12 +6,15 @@ from io import BytesIO
 import httpx
 from PIL import Image
 
-# FF Archive config.js থেকে নেওয়া আসল সোর্স
 FF_PNG_BASE = "https://raw.githubusercontent.com/0xme/ff-resources/refs/heads/main/pngs/300x300/"
 OBB_SPRITE_BASE = "https://raw.githubusercontent.com/0xMe/ff-obb-pngs/refs/heads/main/SPRITES/"
 SHAH_ICON_BASE = "https://cdn.jsdelivr.net/gh/ShahGCreator/icon@main/PNG/"
 ICON90_BASE = "https://raw.githubusercontent.com/90xExe/FreeFireAllIconBy90x/main/"
 CHAR90_BASE = ICON90_BASE + "carecter/"
+GARENA_CDN = [
+    "https://freefiremobile-a.akamaihd.net/common/ItemIcon/{id}.png",
+    "https://dl.dir.freefiremobile.com/common/ItemIcon/{id}.png",
+]
 
 DATA_URLS = {
     "cdn": [
@@ -23,14 +26,8 @@ DATA_URLS = {
         "https://raw.githubusercontent.com/0xMe/ItemID2/main/assets/data/itemData.json",
     ],
 }
-LOCAL_FILES = {
-    "cdn": "assets/data/cdn.json",
-    "items": "assets/data/itemData.json",
-}
-TMP_FILES = {
-    "cdn": "/tmp/ff_cdn_map.json",
-    "items": "/tmp/ff_item_meta.json",
-}
+LOCAL_FILES = {"cdn": "assets/data/cdn.json", "items": "assets/data/itemData.json"}
+TMP_FILES = {"cdn": "/tmp/ff_cdn_map.json", "items": "/tmp/ff_item_meta.json"}
 
 HEADERS = {
     "User-Agent": (
@@ -70,8 +67,6 @@ def _load_remote_json(kind):
 
 def _ensure_data(kind):
     global _cdn_map, _item_meta
-
-    attr = "_cdn_map" if kind == "cdn" else "_item_meta"
     cached = _cdn_map if kind == "cdn" else _item_meta
     if cached is not None:
         return cached
@@ -130,7 +125,6 @@ def get_item_meta():
 
 
 def trim_transparent(img: Image.Image) -> Image.Image:
-    """icon-fit.js-এর মতো স্বচ্ছ খালি জায়গা কেটে আইকনকে বড় দেখায়।"""
     try:
         alpha = img.split()[-1]
         alpha = alpha.point(lambda p: 255 if p >= 12 else 0)
@@ -142,15 +136,18 @@ def trim_transparent(img: Image.Image) -> Image.Image:
     return img
 
 
-def candidate_urls(item_id, prefer_character=False, prefer_weapon=False):
+def _icon_name(item_id):
+    meta = get_item_meta().get(str(item_id)) or {}
+    return meta.get("icon") if isinstance(meta, dict) else None
+
+
+def fetch_icon(item_id, client=None, prefer_character=False, prefer_weapon=False, prefer_head=False):
     item_id = str(item_id).strip()
     if not item_id or item_id in ("0", "None"):
-        return []
+        return None
 
     cdn_map = get_cdn_map()
-    meta = get_item_meta().get(item_id) or {}
-    icon_name = meta.get("icon") if isinstance(meta, dict) else None
-
+    icon_name = _icon_name(item_id)
     urls = []
 
     def add(u):
@@ -158,55 +155,54 @@ def candidate_urls(item_id, prefer_character=False, prefer_weapon=False):
             urls.append(u)
 
     if prefer_character:
+        # ফুলবডি ক্যারেক্টার
         add(f"{CHAR90_BASE}{item_id}.png")
+        add(f"{ICON90_BASE}carecter/{item_id}.png")
         add(f"{ICON90_BASE}icons/{item_id}.png")
         add(cdn_map.get(item_id))
+    elif prefer_head:
+        # ক্যারেক্টার হেড / অ্যাভাটার ফেস (901 ফ্রেম নয়)
+        add(cdn_map.get(item_id))
+        add(f"{ICON90_BASE}icons/{item_id}.png")
+        add(f"{ICON90_BASE}pngs/{item_id}.png")
+        if icon_name:
+            add(f"{FF_PNG_BASE}{icon_name}.png")
+            add(f"{OBB_SPRITE_BASE}{icon_name}.png")
+        add(f"{SHAH_ICON_BASE}{item_id}.png")
+    elif prefer_weapon:
+        add(cdn_map.get(item_id))
+        for tpl in GARENA_CDN:
+            add(tpl.format(id=item_id))
+        for folder in ("WEAPON", "weapon", "GUN", "gun", "WEAPONS", "weapons"):
+            add(f"{ICON90_BASE}{folder}/{item_id}.png")
+        add(f"{ICON90_BASE}icons/{item_id}.png")
         add(f"{SHAH_ICON_BASE}{item_id}.png")
         if icon_name:
             add(f"{FF_PNG_BASE}{icon_name}.png")
             add(f"{OBB_SPRITE_BASE}{icon_name}.png")
-        return urls
-
-    if prefer_weapon:
+    else:
+        # সাধারণ ক্লোথ/আইটেম
         add(cdn_map.get(item_id))
-        add(f"{ICON90_BASE}WEAPON/{item_id}.png")
-        add(f"{ICON90_BASE}weapon/{item_id}.png")
-        add(f"{ICON90_BASE}icons/{item_id}.png")
-        add(f"{SHAH_ICON_BASE}{item_id}.png")
         if icon_name:
             add(f"{FF_PNG_BASE}{icon_name}.png")
             add(f"{OBB_SPRITE_BASE}{icon_name}.png")
-        return urls
+        add(f"{ICON90_BASE}icons/{item_id}.png")
+        add(f"{ICON90_BASE}pngs/{item_id}.png")
+        add(f"{SHAH_ICON_BASE}{item_id}.png")
+        for tpl in GARENA_CDN:
+            add(tpl.format(id=item_id))
 
-    # সাধারণ আইটেম: CDN ম্যাপ সবার আগে (সবচেয়ে নির্ভরযোগ্য)
-    add(cdn_map.get(item_id))
-    if icon_name:
-        add(f"{FF_PNG_BASE}{icon_name}.png")
-        add(f"{OBB_SPRITE_BASE}{icon_name}.png")
-    add(f"{ICON90_BASE}icons/{item_id}.png")
-    add(f"{ICON90_BASE}pngs/{item_id}.png")
-    add(f"{SHAH_ICON_BASE}{item_id}.png")
-    add(f"{ICON90_BASE}carecter/{item_id}.png")
-    return urls
-
-
-def fetch_icon(item_id, client=None, prefer_character=False, prefer_weapon=False):
-    """itemID থেকে ট্রিম করা RGBA আইকন রিটার্ন করে, না পেলে None।"""
-    urls = candidate_urls(item_id, prefer_character=prefer_character, prefer_weapon=prefer_weapon)
     for url in urls:
         try:
             if client is not None:
                 r = client.get(url)
             else:
                 r = httpx.get(url, headers=HEADERS, timeout=5.0, follow_redirects=True)
-
             if r.status_code != 200 or len(r.content) < 300:
                 continue
-
             im = Image.open(BytesIO(r.content)).convert("RGBA")
             if im.width < 16 or im.height < 16:
                 continue
-
             im = trim_transparent(im)
             if im.width < 16 or im.height < 16:
                 continue
