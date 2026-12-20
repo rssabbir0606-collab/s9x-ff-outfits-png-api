@@ -68,7 +68,6 @@ def _lookup_or_error(uid_str: str):
 
 
 def _normalize_equipment(data):
-    """iad_proto-র পুরনো বা নতুন দুটো ফরম্যাট থেকেই দরকারি লিস্ট বের করে।"""
     equip = data.get("equipment", {}) or {}
     pet = data.get("pet", {}) or {}
 
@@ -80,40 +79,26 @@ def _normalize_equipment(data):
 
     clothes = [str(x) for x in (equip.get("clothes_ids") or []) if x]
     weapons = [str(x) for x in (equip.get("weapon_ids") or []) if x]
-
     all_ids = [str(x) for x in (equip.get("all_equipped_item_ids") or []) if x]
 
-    if not weapons and weapon_id:
-        weapons = [weapon_id]
     if weapon_id and weapon_id not in weapons:
         weapons.insert(0, weapon_id)
 
-    # পুরনো iad_proto হলে all_ids থেকে ক্যাটাগরি ধরে নেওয়া
+    # 901/902/904 ফ্রেম বাদ—শুধু আসল ক্লোথ
+    clothes = [c for c in clothes if not c.startswith(("901", "902", "904", "170"))]
     if not clothes:
         for iid in all_ids:
-            if iid.startswith(("102", "901", "902", "910", "911", "912", "913", "914",
-                               "915", "916", "917", "918", "919", "131")):
-                continue
-            if iid not in clothes:
-                clothes.append(iid)
+            if iid.startswith(("203", "1002", "204", "205", "206", "207", "208", "209")):
+                if iid not in clothes:
+                    clothes.append(iid)
 
     if not char_id:
         for iid in all_ids:
-            if iid.startswith("102"):
+            if iid.startswith(("101", "102")):
                 char_id = iid
                 break
     if not weapon_id and weapons:
         weapon_id = weapons[0]
-    if not avatar_id:
-        for iid in all_ids:
-            if iid.startswith("901"):
-                avatar_id = iid
-                break
-    if not banner_id:
-        for iid in all_ids:
-            if iid.startswith("902"):
-                banner_id = iid
-                break
     if not pet_id:
         for iid in all_ids:
             if iid.startswith("131"):
@@ -161,7 +146,7 @@ def get_outfit_png():
             pet_id=eq["pet_id"],
             clothes_ids=eq["clothes"],
             weapon_ids=eq["weapons"],
-            extra_ids=eq["all_ids"],
+            extra_ids=[],
         )
 
         return Response(png_bytes, mimetype="image/png", headers={"Cache-Control": "public, max-age=300"})
@@ -193,12 +178,15 @@ def get_banner_png():
         guild = data.get("guild", {}) or {}
         eq = _normalize_equipment(data)
 
+        # ব্যানারে 901... রেড ফ্রেমের বদলে ক্যারেক্টার হেড (102...) পাঠানো হচ্ছে
+        face_id = eq["char_id"] or eq["avatar_id"]
+
         png_bytes = make_banner_card(
             uid=uid_str,
             nickname=(ident.get("name") or "Player"),
             level=(prof.get("level") or 1),
             guild_name=(guild.get("guild_name") or ""),
-            avatar_id=eq["avatar_id"],
+            avatar_id=face_id,
             character_id=eq["char_id"],
             banner_id=eq["banner_id"],
         )
