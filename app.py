@@ -3,7 +3,7 @@ from flask import Flask, Response, request
 from flask_cors import CORS
 
 from iad_proto import VercelFFInfoService
-from card_maker import make_outfit_card
+from card_maker import make_outfit_card, make_banner_card
 
 app = Flask(__name__)
 CORS(app)
@@ -27,13 +27,14 @@ def _get_uid() -> str:
 @app.route("/", methods=["GET"])
 def root():
     return make_json_response({
-        "service": "Free Fire OB56 Player Info & Outfit PNG API",
+        "service": "Free Fire OB56 Player Info, Outfit & Banner PNG API",
         "developer": "@SABBIR_XYZ10",
         "telegram": "https://t.me/dev_xyz1",
         "status": "online",
         "endpoints": {
             "info": "/info?uid={ff_uid}",
-            "outfit_png": "/outfit?uid={ff_uid}"
+            "outfit_png": "/outfit?uid={ff_uid}",
+            "banner_png": "/banner?uid={ff_uid}",
         }
     })
 
@@ -57,6 +58,15 @@ def get_player_info():
         return make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(err)}, 500)
 
 
+def _lookup_or_error(uid_str: str):
+    try:
+        return info_service.lookup_player(int(uid_str)), None
+    except ValueError as val_err:
+        return None, make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(val_err)}, 404)
+    except Exception as err:
+        return None, make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(err)}, 500)
+
+
 @app.route("/outfit", methods=["GET", "POST"])
 def get_outfit_png():
     uid_str = _get_uid()
@@ -64,15 +74,12 @@ def get_outfit_png():
         return make_json_response({
             "status": "error",
             "developer": "@SABBIR_XYZ10",
-            "message": "Valid numerical Free Fire UID is required (?uid=9135193976)"
+            "message": "Valid numerical Free Fire UID is required (?uid=912755620)"
         }, 400)
 
-    try:
-        data = info_service.lookup_player(int(uid_str))
-    except ValueError as val_err:
-        return make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(val_err)}, 404)
-    except Exception as err:
-        return make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(err)}, 500)
+    data, err_resp = _lookup_or_error(uid_str)
+    if err_resp:
+        return err_resp
 
     try:
         ident = data.get("identity", {}) or {}
@@ -90,25 +97,56 @@ def get_outfit_png():
             level=(prof.get("level") or 1),
             likes=int(prof.get("likes") or 0),
             character_id=char_id,
-            outfit_id=str(equip.get("equipped_outfit_id") or ""),
             weapon_id=weapon_id,
-            avatar_id=str(equip.get("avatar_id") or ""),
-            banner_id=str(equip.get("banner_id") or ""),
             pet_id=pet_id,
             clothes_ids=equip.get("clothes_ids", []),
             weapon_ids=equip.get("weapon_ids", []),
         )
 
-        return Response(
-            png_bytes,
-            mimetype="image/png",
-            headers={"Cache-Control": "public, max-age=300"},
-        )
+        return Response(png_bytes, mimetype="image/png", headers={"Cache-Control": "public, max-age=300"})
     except Exception as err:
         return make_json_response({
             "status": "error",
             "developer": "@SABBIR_XYZ10",
             "message": f"Outfit card generation failed: {err}"
+        }, 500)
+
+
+@app.route("/banner", methods=["GET", "POST"])
+def get_banner_png():
+    uid_str = _get_uid()
+    if not uid_str or not uid_str.isdigit():
+        return make_json_response({
+            "status": "error",
+            "developer": "@SABBIR_XYZ10",
+            "message": "Valid numerical Free Fire UID is required (?uid=912755620)"
+        }, 400)
+
+    data, err_resp = _lookup_or_error(uid_str)
+    if err_resp:
+        return err_resp
+
+    try:
+        ident = data.get("identity", {}) or {}
+        prof = data.get("profile", {}) or {}
+        equip = data.get("equipment", {}) or {}
+        guild = data.get("guild", {}) or {}
+
+        png_bytes = make_banner_card(
+            uid=uid_str,
+            nickname=(ident.get("name") or "Player"),
+            level=(prof.get("level") or 1),
+            guild_name=(guild.get("guild_name") or ""),
+            avatar_id=str(equip.get("avatar_id") or ""),
+            banner_id=str(equip.get("banner_id") or ""),
+        )
+
+        return Response(png_bytes, mimetype="image/png", headers={"Cache-Control": "public, max-age=300"})
+    except Exception as err:
+        return make_json_response({
+            "status": "error",
+            "developer": "@SABBIR_XYZ10",
+            "message": f"Banner generation failed: {err}"
         }, 500)
 
 
