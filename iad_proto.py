@@ -2,12 +2,8 @@ import base64
 import json
 import re
 import time
-import random
-import string
-import hmac
-import hashlib
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple, List
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from Crypto.Cipher import AES
@@ -230,12 +226,15 @@ class VercelFFInfoService:
         exp = payload.get("exp", 0)
         return time.time() >= (exp - buffer_sec)
 
+    # -------- ১০ ডিজিটের আইটেম আইডি সংগ্রহ (ফিক্স) --------
     @staticmethod
     def _collect_item_ids(node: Any, out: List[int]) -> None:
         if isinstance(node, bool):
             return
         if isinstance(node, int):
-            if 100_000_000 <= node <= 1_999_999_999:
+            # Free Fire আইটেম আইডি: 100xxxxxxx, 901xxxxxxx, 910xxxxxxx, 131xxxxxxx ইত্যাদি
+            if 100_000_000 <= node <= 9_999_999_999:
+                # টাইমস্ট্যাম্প বাদ (১৬০০০০০০০০–১৭৯৯৯৯৯৯৯৯)
                 if not (1_600_000_000 <= node <= 1_799_999_999):
                     out.append(node)
         elif isinstance(node, dict):
@@ -563,21 +562,20 @@ class VercelFFInfoService:
         avatar_ids = [v for v in uniq_ids if str(v).startswith("901")]
         banner_ids = [v for v in uniq_ids if str(v).startswith("902")]
         title_ids = [v for v in uniq_ids if str(v).startswith("904")]
-        weapon_ids = [v for v in uniq_ids if str(v).startswith(("910", "911", "912", "913", "914", "915", "916", "917", "918", "919"))]
+        weapon_ids = [
+            v for v in uniq_ids
+            if str(v).startswith(("910", "911", "912", "913", "914", "915", "916", "917", "918", "919"))
+        ]
         pet_ids = [v for v in uniq_ids if str(v).startswith("131")]
 
-        # ক্লোথ আইডি (বডি, প্যান্ট, জুতা, হেড, মাস্ক ইত্যাদি)
+        # ক্লোথ আইডি: ১০ ডিজিটের, কিন্তু উপরের কোনো ক্যাটাগরি নয়
         clothes_ids: List[int] = []
-        other_clothes: List[int] = []
         for v in uniq_ids:
             s = str(v)
             if s.startswith(("102", "901", "902", "904", "910", "911", "912", "913", "914", "915", "916", "917", "918", "919", "131")):
                 continue
-            if s.startswith(("2", "3", "4", "5", "6", "7", "8", "9")):
+            if 1_000_000_000 <= v <= 1_099_999_999:
                 clothes_ids.append(v)
-            else:
-                other_clothes.append(v)
-        clothes_ids.extend(other_clothes)
 
         if not char_id and character_ids:
             char_id = character_ids[0]
@@ -701,6 +699,8 @@ class VercelFFInfoService:
                 "weapon_ids": weapon_ids,
                 "character_ids": character_ids,
                 "pet_ids": pet_ids,
+                "avatar_ids": avatar_ids,
+                "banner_ids": banner_ids,
             },
             "pass_and_badges": {
                 "booyah_pass_badges": bp_badges,
