@@ -4,15 +4,11 @@
     {
       "src": "app.py",
       "use": "@vercel/python",
-      "config": {
-        "maxDuration": 30
-      }
+      "config": { "maxDuration": 60 }
     }
   ],
-  "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "app.py"
-    }
-  ]
+  "routes": [{ "src": "/(.*)", "dest": "app.py" }],
+  "functions": {
+    "app.py": { "includeFiles": "assets/**" }
+  }
 }
