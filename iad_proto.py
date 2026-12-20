@@ -96,7 +96,7 @@ class BinaryFrame:
                 break
             wtype = tag & 0x07
             fid = tag >> 3
-            if fid == 0 or fid > 250:
+            if fid == 0 or fid > 100000:
                 break
             if wtype == 0:
                 val, cursor = cls.read_varint(data, cursor)
@@ -214,23 +214,27 @@ class VercelFFInfoService:
         return time.time() >= (exp - buffer_sec)
 
     @staticmethod
-    def _collect_item_ids(node: Any, out: List[int]) -> None:
+    def _collect_item_ids(node: Any, out: List[int], depth: int = 0) -> None:
+        if depth > 14:
+            return
         if isinstance(node, bool):
             return
         if isinstance(node, int):
-            # Free Fire আইটেম আইডি ৯/১০ ডিজিট: 101.., 102.., 203.., 910.., 131.., 1002.. ইত্যাদি
+            # ৯/১০ ডিজিটের আসল FF আইটেম আইডি (100M..1.5B); টাইমস্ট্যাম্প (1.6B+) ও ছোট ইন্টিজার বাদ
             if 100_000_000 <= node <= 1_500_000_000:
                 out.append(node)
         elif isinstance(node, dict):
             for k, v in node.items():
                 if k in (24, 44):
                     continue
-                VercelFFInfoService._collect_item_ids(v, out)
+                VercelFFInfoService._collect_item_ids(v, out, depth + 1)
         elif isinstance(node, (list, tuple)):
             for v in node:
-                VercelFFInfoService._collect_item_ids(v, out)
+                VercelFFInfoService._collect_item_ids(v, out, depth + 1)
 
-    def _parse_proto_deep(self, data: bytes) -> Dict[int, Any]:
+    def _parse_proto_deep(self, data: bytes, depth: int = 0) -> Dict[int, Any]:
+        if depth > 12:
+            return {}
         fields: Dict[int, Any] = {}
         cursor = 0
         size = len(data)
@@ -240,7 +244,7 @@ class VercelFFInfoService:
                 break
             wtype = tag & 0x07
             fid = tag >> 3
-            if fid == 0 or fid > 500:
+            if fid == 0 or fid > 100000:
                 break
             if wtype == 0:
                 val, cursor = BinaryFrame.read_varint(data, cursor)
@@ -259,7 +263,7 @@ class VercelFFInfoService:
                 chunk = data[cursor : cursor + length]
                 cursor += length
                 try:
-                    sub = self._parse_proto_deep(chunk)
+                    sub = self._parse_proto_deep(chunk, depth + 1)
                     if sub and len(sub) > 0:
                         if fid in fields:
                             if not isinstance(fields[fid], list):
@@ -524,15 +528,16 @@ class VercelFFInfoService:
 
         avatar_id = info_1.get(11, 0) or show_1.get(11, 0)
         banner_id = info_1.get(12, 0) or show_1.get(12, 0)
-        char_id = show_2.get(1, 0) or info_1.get(19, 0) or show_1.get(19, 0)
+        char_id = show_2.get(1, 0) if isinstance(show_2, dict) else 0
+        if not char_id:
+            char_id = info_1.get(19, 0) or show_1.get(19, 0)
         outfit_id = info_1.get(58, 0) or show_1.get(58, 0)
         weapon_skin_id = info_1.get(33, 0) or show_1.get(33, 0)
 
-        # ---- সব নেস্টেড আইটেম আইডি সংগ্রহ ----
+        # ---- পুরো parsed_show ও parsed_brief ডিপ স্ক্যান ----
         raw_ids: List[int] = []
-        self._collect_item_ids(show_1, raw_ids)
-        self._collect_item_ids(show_2, raw_ids)
-        self._collect_item_ids(info_1, raw_ids)
+        self._collect_item_ids(parsed_show, raw_ids)
+        self._collect_item_ids(parsed_brief, raw_ids)
 
         seen_ids = set()
         uniq_ids: List[int] = []
@@ -541,7 +546,8 @@ class VercelFFInfoService:
                 seen_ids.add(v)
                 uniq_ids.append(v)
 
-        character_ids = [v for v in uniq_ids if str(v).startswith(("101", "102"))]
+        # ---- কঠোর ক্যাটাগরি ফিল্টার (database.json ও cdn.json অনুযায়ী) ----
+        character_ids = [v for v in uniq_ids if str(v).startswith(("101", "102")) and not str(v).startswith(("103", "101888", "101999"))]
         avatar_ids = [v for v in uniq_ids if str(v).startswith("901")]
         banner_ids = [v for v in uniq_ids if str(v).startswith("902")]
         title_ids = [v for v in uniq_ids if str(v).startswith("904")]
@@ -551,30 +557,16 @@ class VercelFFInfoService:
         ]
         pet_ids = [v for v in uniq_ids if str(v).startswith("131")]
 
-        # ---- মূল ফিক্স: ৯ ডিজিটের 203xxxxxx ও ১০ ডিজিটের 1002xxxxxx ক্লোথ ধরা ----
+        # আসল ক্লোথ: 203... (database.json-এ 203000001..203000694) এবং 1002... (1002000001..)
+        # 1001... (যেমন 1001000103 লেভেল ব্যাজ) সম্পূর্ণ বাদ!
         clothes_ids: List[int] = []
-        clothes_prefixes = ("203", "204", "205", "206", "207", "208", "209", "1002", "1001")
         for v in uniq_ids:
             s = str(v)
-            if s.startswith(clothes_prefixes) and not s.startswith(("901", "902", "904", "102", "101", "910", "131")):
+            if s == "203000000":
+                continue  # Default
+            if s.startswith(("203", "204", "205", "206", "207", "208", "209", "1002")):
                 if v not in clothes_ids:
                     clothes_ids.append(v)
-
-        # show_2 থেকে সরাসরি ক্লোথ স্লট আইডি (field 2) সংগ্রহ
-        def extract_slots(node):
-            if isinstance(node, dict):
-                for k, val in node.items():
-                    if k in (1, 2, 3) and isinstance(val, int):
-                        sv = str(val)
-                        if sv.startswith(clothes_prefixes) and val not in clothes_ids:
-                            clothes_ids.insert(0, val)
-                    else:
-                        extract_slots(val)
-            elif isinstance(node, list):
-                for item in node:
-                    extract_slots(item)
-
-        extract_slots(show_2)
 
         if not char_id and character_ids:
             char_id = character_ids[0]
@@ -590,7 +582,7 @@ class VercelFFInfoService:
         skills_list = []
         if char_id:
             skills_list.append(char_id)
-        skills_raw = show_2.get(5, [])
+        skills_raw = show_2.get(5, []) if isinstance(show_2, dict) else []
         if isinstance(skills_raw, list):
             for sk in skills_raw:
                 if isinstance(sk, dict) and sk.get(2):
@@ -598,9 +590,8 @@ class VercelFFInfoService:
         elif isinstance(skills_raw, dict) and skills_raw.get(2):
             skills_list.append(skills_raw.get(2))
 
-        all_equipped_item_ids = list(set(
+        clean_all = list(dict.fromkeys(
             clothes_ids + weapon_ids + character_ids + avatar_ids + banner_ids + pet_ids
-            + [x for x in [avatar_id, banner_id, outfit_id, weapon_skin_id, pet_skin_id] if x]
         ))
 
         bp_badges = info_1.get(66, 0) or show_1.get(66, 0)
@@ -695,7 +686,7 @@ class VercelFFInfoService:
                 "equipped_outfit_id": outfit_id,
                 "equipped_weapon_skin_id": weapon_skin_id,
                 "skills": skills_list,
-                "all_equipped_item_ids": all_equipped_item_ids,
+                "all_equipped_item_ids": clean_all,
                 "clothes_ids": clothes_ids,
                 "weapon_ids": weapon_ids,
                 "character_ids": character_ids,
