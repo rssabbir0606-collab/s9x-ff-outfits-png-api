@@ -24,6 +24,7 @@ HEADERS = {
 
 LATIN_FONT_URLS = [
     "https://cdn.jsdelivr.net/gh/matplotlib/matplotlib@main/lib/matplotlib/mpl-data/fonts/ttf/DejaVuSans-Bold.ttf",
+    "https://raw.githubusercontent.com/matplotlib/matplotlib/main/lib/matplotlib/mpl-data/fonts/ttf/DejaVuSans-Bold.ttf",
 ]
 BENGALI_FONT_URLS = [
     "https://cdn.jsdelivr.net/gh/googlefonts/noto-fonts@main/hinted/ttf/NotoSansBengali/NotoSansBengali-Bold.ttf",
@@ -31,6 +32,7 @@ BENGALI_FONT_URLS = [
 LOCAL_LATIN = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
     "assets/fonts/DejaVuSans-Bold.ttf",
 ]
 
@@ -88,7 +90,7 @@ def _load_font(size: int, bengali: bool = False):
 
 
 def _sanitize_text(text: str, allow_bengali: bool = True) -> str:
-    """ফ্যান্সি/ইমোজি সিম্বল বাদ দিয়ে নিশ্চিত করে কোনো ▯ বক্স না আসে।"""
+    """শুধু ASCII + বাংলা + ·•—– রাখে; বাকি সব সিম্বল বাদ দিয়ে স্পেস করে (কোনো ▯ বক্স আসবে না)।"""
     raw = str(text or "").strip()
     out = []
     for ch in raw:
@@ -102,20 +104,22 @@ def _sanitize_text(text: str, allow_bengali: bool = True) -> str:
         else:
             out.append(" ")
     cleaned = re.sub(r"\s+", " ", "".join(out)).strip()
-    return cleaned or "Player"
+    return cleaned
 
 
 def _has_bengali(text: str) -> bool:
     return any(0x0980 <= ord(ch) <= 0x09FF for ch in str(text or ""))
 
 
-def _prep_text(text: str) -> tuple[str, bool]:
+def _prep_text(text: str, fallback: str = "Player") -> tuple[str, bool]:
     raw = str(text or "").strip()
     has_bn = _has_bengali(raw)
     cleaned = _sanitize_text(raw, allow_bengali=has_bn)
-    if cleaned == "Player" and raw:
-        cleaned = _sanitize_text(raw, allow_bengali=False) or "Player"
-        has_bn = _has_bengali(cleaned)
+    if not cleaned:
+        cleaned = _sanitize_text(raw, allow_bengali=False)
+    if not cleaned:
+        cleaned = fallback
+    has_bn = _has_bengali(cleaned)
     return cleaned, has_bn
 
 
@@ -170,7 +174,7 @@ def _outfit_background():
     base = _vertical_gradient((CARD_SIZE, CARD_SIZE), (4, 18, 40), (8, 36, 72))
 
     def draw_glow(d):
-        d.ellipse([130, 150, 894, 914], fill=(20, 150, 220, 120))
+        d.ellipse([130, 150, 894, 914], fill=(20, 150, 220, 130))
     base = Image.alpha_composite(base, _glow_layer((CARD_SIZE, CARD_SIZE), draw_glow, 70))
 
     grid = Image.new("RGBA", (CARD_SIZE, CARD_SIZE), (0, 0, 0, 0))
@@ -182,12 +186,12 @@ def _outfit_background():
     base = Image.alpha_composite(base, grid)
 
     def draw_ring(d):
-        d.ellipse([212, 232, 812, 832], outline=(40, 190, 255, 180), width=10)
+        d.ellipse([212, 232, 812, 832], outline=(40, 190, 255, 190), width=10)
     base = Image.alpha_composite(base, _glow_layer((CARD_SIZE, CARD_SIZE), draw_ring, 16))
 
     rings = Image.new("RGBA", (CARD_SIZE, CARD_SIZE), (0, 0, 0, 0))
     rd = ImageDraw.Draw(rings)
-    rd.ellipse([212, 232, 812, 832], outline=(60, 210, 255, 235), width=4)
+    rd.ellipse([212, 232, 812, 832], outline=(65, 215, 255, 240), width=4)
     rd.ellipse([232, 252, 792, 812], outline=(45, 175, 235, 120), width=2)
     cx, cy = 512, 532
     for rr in (200, 230, 260):
@@ -196,18 +200,18 @@ def _outfit_background():
     base = Image.alpha_composite(base, rings)
 
     def draw_platform_glow(d):
-        d.ellipse([312, 828, 712, 902], fill=(30, 180, 255, 180))
+        d.ellipse([312, 828, 712, 902], fill=(30, 180, 255, 190))
     base = Image.alpha_composite(base, _glow_layer((CARD_SIZE, CARD_SIZE), draw_platform_glow, 18))
 
     plat = Image.new("RGBA", (CARD_SIZE, CARD_SIZE), (0, 0, 0, 0))
     pd = ImageDraw.Draw(plat)
-    pd.ellipse([322, 840, 702, 892], fill=(10, 62, 110, 230), outline=(95, 235, 255, 255), width=4)
-    pd.ellipse([366, 852, 658, 880], fill=(22, 105, 165, 230))
+    pd.ellipse([322, 840, 702, 892], fill=(10, 62, 110, 235), outline=(95, 235, 255, 255), width=4)
+    pd.ellipse([366, 852, 658, 880], fill=(22, 105, 165, 235))
     base = Image.alpha_composite(base, plat)
 
     brackets = Image.new("RGBA", (CARD_SIZE, CARD_SIZE), (0, 0, 0, 0))
     bd = ImageDraw.Draw(brackets)
-    c = (90, 220, 255, 220)
+    c = (90, 220, 255, 230)
     m, L = 26, 64
     bd.line([(m, m + L), (m, m), (m + L, m)], fill=c, width=3)
     bd.line([(CARD_SIZE - m - L, m), (CARD_SIZE - m, m), (CARD_SIZE - m, m + L)], fill=c, width=3)
@@ -220,7 +224,7 @@ def _outfit_background():
 def _draw_hex_slot(canvas, cx, cy, radius, icon):
     def draw_glow(d):
         pts = _hex_points(cx, cy, radius + 2)
-        d.polygon(pts, fill=(25, 180, 240, 190))
+        d.polygon(pts, fill=(25, 180, 240, 200))
     canvas.alpha_composite(_glow_layer(canvas.size, draw_glow, 12))
 
     outer = _hex_points(cx, cy, radius)
@@ -228,11 +232,11 @@ def _draw_hex_slot(canvas, cx, cy, radius, icon):
     draw = ImageDraw.Draw(canvas)
 
     draw.polygon(outer, fill=(15, 140, 185, 255))
-    draw.line(outer + [outer[0]], fill=(110, 240, 255, 255), width=4)
+    draw.line(outer + [outer[0]], fill=(115, 245, 255, 255), width=4)
     draw.polygon(inner, fill=(6, 34, 66, 255))
 
     if icon is not None:
-        box = int(radius * 1.74)
+        box = int(radius * 1.76)
         fitted = _fit_upscale(icon, int(box * 0.90), int(box * 0.90), 8.0)
 
         mask = Image.new("L", (box, box), 0)
@@ -256,7 +260,7 @@ def _draw_heart(draw, cx, cy, size, fill=(255, 95, 145, 255)):
 
 def _draw_header(canvas, nickname, level, likes, uid):
     draw = ImageDraw.Draw(canvas)
-    nick_clean, has_bn = _prep_text(nickname)
+    nick_clean, has_bn = _prep_text(nickname, fallback="Player")
     font_nick = _load_font(24, bengali=has_bn)
     font = _load_font(24, bengali=False)
 
@@ -282,15 +286,15 @@ def _draw_header(canvas, nickname, level, likes, uid):
     py = 22
 
     def draw_pill_glow(d):
-        d.rounded_rectangle([px, py, px + pill_w, py + pill_h], radius=27, fill=(40, 190, 255, 110))
+        d.rounded_rectangle([px, py, px + pill_w, py + pill_h], radius=27, fill=(40, 190, 255, 120))
     canvas.alpha_composite(_glow_layer(canvas.size, draw_pill_glow, 12))
 
     draw = ImageDraw.Draw(canvas)
     draw.rounded_rectangle(
         [px, py, px + pill_w, py + pill_h],
         radius=27,
-        fill=(5, 22, 44, 240),
-        outline=(85, 220, 255, 235),
+        fill=(5, 22, 44, 245),
+        outline=(85, 220, 255, 240),
         width=2,
     )
 
@@ -311,27 +315,24 @@ def _draw_weapon_box(canvas, icon):
     x1, y1, x2, y2 = 636, 540, 986, 692
 
     def draw_glow(d):
-        d.rounded_rectangle([x1, y1, x2, y2], radius=24, fill=(30, 185, 250, 140))
+        d.rounded_rectangle([x1, y1, x2, y2], radius=24, fill=(30, 185, 250, 150))
     canvas.alpha_composite(_glow_layer(canvas.size, draw_glow, 16))
 
     draw = ImageDraw.Draw(canvas)
     draw.rounded_rectangle(
         [x1, y1, x2, y2],
         radius=22,
-        fill=(7, 38, 72, 248),
+        fill=(7, 38, 72, 250),
         outline=(95, 230, 255, 255),
         width=3,
     )
 
     if icon is not None:
-        fitted = _fit_upscale(icon, 325, 128, 8.0)
+        fitted = _fit_upscale(icon, 330, 132, 8.0)
         canvas.alpha_composite(
             fitted,
             (x1 + (x2 - x1 - fitted.width) // 2, y1 + (y2 - y1 - fitted.height) // 2),
         )
-    else:
-        font = _load_font(18)
-        draw.text(((x1 + x2) // 2, (y1 + y2) // 2), "WEAPON", font=font, fill=(120, 195, 230, 160), anchor="mm")
 
 
 def _draw_brand_footer(canvas):
@@ -346,8 +347,8 @@ def _draw_brand_footer(canvas):
     draw.rounded_rectangle(
         [16, 960, 16 + bw + 26, 1004],
         radius=10,
-        fill=(4, 16, 34, 235),
-        outline=(50, 150, 200, 170),
+        fill=(4, 16, 34, 240),
+        outline=(50, 150, 200, 180),
         width=1,
     )
     draw.text((29, 969), brand_clean, font=font, fill=(165, 225, 255, 255))
@@ -370,18 +371,20 @@ def make_outfit_card(
 
     canvas = _outfit_background()
 
-    clothes = [str(x) for x in (clothes_ids or []) if x and not str(x).startswith(("901", "902", "904", "170"))]
+    clothes = []
+    for x in (clothes_ids or []):
+        sx = str(x).strip()
+        if not sx or sx == "203000000":
+            continue
+        if sx.startswith(("203", "204", "205", "206", "207", "208", "209", "1002")):
+            if sx not in clothes:
+                clothes.append(sx)
+
     weapons = [str(x) for x in (weapon_ids or []) if x]
     if weapon_id and str(weapon_id) not in weapons:
         weapons.insert(0, str(weapon_id))
 
-    # ৬টি হেক্সে শুধু আসল ক্লোথ (203.../1002...)
-    hex_ids = []
-    for cid in clothes:
-        if cid not in hex_ids:
-            hex_ids.append(cid)
-        if len(hex_ids) >= 6:
-            break
+    hex_ids = clothes[:6]
     while len(hex_ids) < 6:
         hex_ids.append("")
 
@@ -390,7 +393,7 @@ def make_outfit_card(
     char_target = str(character_id) if character_id else ""
 
     plan = {}
-    for idx, iid in enumerate(hex_ids[:6]):
+    for idx, iid in enumerate(hex_ids):
         if iid:
             plan[f"hex_{idx}"] = (iid, False, False, False)
     if pet_target:
@@ -433,7 +436,7 @@ def make_outfit_card(
         _draw_hex_slot(canvas, cx, cy, rad, fetched.get(f"hex_{i}"))
 
     _draw_weapon_box(canvas, fetched.get("weapon"))
-    _draw_hex_slot(canvas, 846, 830, 98, fetched.get("pet") or fetched.get("hex_5"))
+    _draw_hex_slot(canvas, 846, 830, 98, fetched.get("pet"))
 
     char_icon = fetched.get("char")
     if char_icon is not None:
@@ -455,7 +458,7 @@ def make_outfit_card(
 # ============================================================
 
 def _banner_background():
-    base = _vertical_gradient((BANNER_W, BANNER_H), (44, 68, 82), (86, 112, 124))
+    base = _vertical_gradient((BANNER_W, BANNER_H), (46, 70, 84), (88, 114, 126))
 
     patches = Image.new("RGBA", (BANNER_W, BANNER_H), (0, 0, 0, 0))
     pd = ImageDraw.Draw(patches)
@@ -501,24 +504,15 @@ def make_banner_card(
 
     canvas = _banner_background()
 
+    # ব্যানারের ছবি: আগে ক্যারেক্টার হেড (102...) চেষ্টা, না পেলে avatar_id
     fetched = {}
     with httpx.Client(headers=HEADERS, timeout=5.0, follow_redirects=True) as client:
-        def task(key, iid, is_head, is_char):
-            return key, fetch_icon(iid, client=client, prefer_head=is_head, prefer_character=is_char)
-
-        tasks = []
-        if avatar_id:
-            tasks.append(("avatar", str(avatar_id), True, False))
         if character_id:
-            tasks.append(("char", str(character_id), True, False))
-        if tasks:
-            with ThreadPoolExecutor(max_workers=3) as ex:
-                futs = [ex.submit(task, k, i, h, c) for k, i, h, c in tasks]
-                for fut in futs:
-                    k, img = fut.result()
-                    fetched[k] = img
+            fetched["face"] = fetch_icon(str(character_id), client=client, prefer_head=True)
+        if fetched.get("face") is None and avatar_id:
+            fetched["face"] = fetch_icon(str(avatar_id), client=client, prefer_head=True)
 
-    avatar_img = fetched.get("avatar") or fetched.get("char")
+    face_img = fetched.get("face")
 
     av_size = 210
     radius = 20
@@ -529,7 +523,7 @@ def make_banner_card(
         d.rounded_rectangle(
             [ax - 8, ay - 8, ax + av_size + 8, ay + av_size + 8],
             radius=radius + 6,
-            fill=(255, 255, 255, 140),
+            fill=(255, 255, 255, 150),
         )
     canvas.alpha_composite(_glow_layer(canvas.size, draw_av_glow, 12))
 
@@ -545,13 +539,13 @@ def make_banner_card(
         fill=(18, 42, 58, 255),
     )
 
-    if avatar_img is not None:
-        av_layer = _rounded_avatar(avatar_img, av_size, radius)
+    if face_img is not None:
+        av_layer = _rounded_avatar(face_img, av_size, radius)
         canvas.alpha_composite(av_layer, (ax, ay))
     else:
         draw.rounded_rectangle([ax, ay, ax + av_size, ay + av_size], radius=radius, fill=(25, 55, 80, 255))
 
-    nick_clean, has_bn = _prep_text(nickname)
+    nick_clean, has_bn = _prep_text(nickname, fallback="Player")
     text_x = ax + av_size + 34
     max_text_w = BANNER_W - text_x - 24
 
@@ -577,16 +571,17 @@ def make_banner_card(
     )
 
     if guild_name:
-        guild_clean, _ = _prep_text(guild_name)
-        font_guild = _load_font(36, bengali=False)
-        draw.text(
-            (text_x + 4, 202),
-            f"TEAM  {guild_clean.upper()}",
-            font=font_guild,
-            fill=(255, 255, 255, 255),
-            stroke_width=5,
-            stroke_fill=(0, 0, 0, 255),
-        )
+        guild_clean, _ = _prep_text(guild_name, fallback="")
+        if guild_clean:
+            font_guild = _load_font(36, bengali=False)
+            draw.text(
+                (text_x + 4, 202),
+                f"TEAM  {guild_clean.upper()}",
+                font=font_guild,
+                fill=(255, 255, 255, 255),
+                stroke_width=5,
+                stroke_fill=(0, 0, 0, 255),
+            )
 
     lvl_text = f"Lvl.{level}"
     font_lvl = _load_font(30, bengali=False)
@@ -607,7 +602,7 @@ def make_banner_card(
         bw = int(draw.textlength(brand_clean, font=font_brand))
     except Exception:
         bw = len(brand_clean) * 11
-    draw.rounded_rectangle([14, BANNER_H - 44, 14 + bw + 22, BANNER_H - 8], radius=7, fill=(4, 16, 34, 215))
+    draw.rounded_rectangle([14, BANNER_H - 44, 14 + bw + 22, BANNER_H - 8], radius=7, fill=(4, 16, 34, 220))
     draw.text((25, BANNER_H - 36), brand_clean, font=font_brand, fill=(190, 235, 255, 255))
 
     out = BytesIO()
