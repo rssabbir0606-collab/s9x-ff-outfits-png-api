@@ -84,17 +84,26 @@ def _normalize_equipment(data):
     if weapon_id and weapon_id not in weapons:
         weapons.insert(0, weapon_id)
 
-    # 901/902/904 ফ্রেম বাদ—শুধু আসল ক্লোথ
-    clothes = [c for c in clothes if not c.startswith(("901", "902", "904", "170"))]
-    if not clothes:
+    # শুধু 203... ও 1002... আসল ক্লোথ; 203000000 বাদ
+    clean_clothes = []
+    for c in clothes:
+        if c == "203000000":
+            continue
+        if c.startswith(("203", "204", "205", "206", "207", "208", "209", "1002")):
+            if c not in clean_clothes:
+                clean_clothes.append(c)
+
+    if not clean_clothes:
         for iid in all_ids:
-            if iid.startswith(("203", "1002", "204", "205", "206", "207", "208", "209")):
-                if iid not in clothes:
-                    clothes.append(iid)
+            if iid == "203000000":
+                continue
+            if iid.startswith(("203", "204", "205", "206", "207", "208", "209", "1002")):
+                if iid not in clean_clothes:
+                    clean_clothes.append(iid)
 
     if not char_id:
         for iid in all_ids:
-            if iid.startswith(("101", "102")):
+            if iid.startswith(("101", "102")) and not iid.startswith(("103", "101888", "101999")):
                 char_id = iid
                 break
     if not weapon_id and weapons:
@@ -111,7 +120,7 @@ def _normalize_equipment(data):
         "avatar_id": avatar_id,
         "banner_id": banner_id,
         "pet_id": pet_id,
-        "clothes": clothes,
+        "clothes": clean_clothes,
         "weapons": weapons,
         "all_ids": all_ids,
     }
@@ -178,15 +187,13 @@ def get_banner_png():
         guild = data.get("guild", {}) or {}
         eq = _normalize_equipment(data)
 
-        # ব্যানারে 901... রেড ফ্রেমের বদলে ক্যারেক্টার হেড (102...) পাঠানো হচ্ছে
-        face_id = eq["char_id"] or eq["avatar_id"]
-
+        # ব্যানারের জন্য আগে ক্যারেক্টার হেড (102...), না থাকলে avatar_id
         png_bytes = make_banner_card(
             uid=uid_str,
             nickname=(ident.get("name") or "Player"),
             level=(prof.get("level") or 1),
             guild_name=(guild.get("guild_name") or ""),
-            avatar_id=face_id,
+            avatar_id=eq["avatar_id"],
             character_id=eq["char_id"],
             banner_id=eq["banner_id"],
         )
