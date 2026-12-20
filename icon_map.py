@@ -26,8 +26,16 @@ DATA_URLS = {
         "https://raw.githubusercontent.com/0xMe/ItemID2/main/assets/data/itemData.json",
     ],
 }
-LOCAL_FILES = {"cdn": "assets/data/cdn.json", "items": "assets/data/itemData.json"}
-TMP_FILES = {"cdn": "/tmp/ff_cdn_map.json", "items": "/tmp/ff_item_meta.json"}
+LOCAL_FILES = {
+    "cdn": "assets/data/cdn.json",
+    "items": "assets/data/itemData.json",
+    "db": "assets/data/database.json",
+}
+TMP_FILES = {
+    "cdn": "/tmp/ff_cdn_map.json",
+    "items": "/tmp/ff_item_meta.json",
+    "db": "/tmp/ff_db_items.json",
+}
 
 HEADERS = {
     "User-Agent": (
@@ -41,6 +49,7 @@ HEADERS = {
 _lock = threading.Lock()
 _cdn_map = None
 _item_meta = None
+_db_items = None
 
 
 def _load_json_file(path):
@@ -53,9 +62,9 @@ def _load_json_file(path):
     return None
 
 
-def _load_remote_json(kind):
+def _load_remote_json(urls):
     with httpx.Client(headers=HEADERS, timeout=12.0, follow_redirects=True) as client:
-        for url in DATA_URLS[kind]:
+        for url in urls:
             try:
                 r = client.get(url)
                 if r.status_code == 200 and len(r.content) > 1000:
@@ -66,21 +75,28 @@ def _load_remote_json(kind):
 
 
 def _ensure_data(kind):
-    global _cdn_map, _item_meta
-    cached = _cdn_map if kind == "cdn" else _item_meta
-    if cached is not None:
-        return cached
+    global _cdn_map, _item_meta, _db_items
+
+    if kind == "cdn" and _cdn_map is not None:
+        return _cdn_map
+    if kind == "items" and _item_meta is not None:
+        return _item_meta
+    if kind == "db" and _db_items is not None:
+        return _db_items
 
     with _lock:
-        cached = _cdn_map if kind == "cdn" else _item_meta
-        if cached is not None:
-            return cached
+        if kind == "cdn" and _cdn_map is not None:
+            return _cdn_map
+        if kind == "items" and _item_meta is not None:
+            return _item_meta
+        if kind == "db" and _db_items is not None:
+            return _db_items
 
-        raw = _load_json_file(LOCAL_FILES[kind])
+        raw = _load_json_file(LOCAL_FILES.get(kind))
         if raw is None:
-            raw = _load_json_file(TMP_FILES[kind])
-        if raw is None:
-            raw = _load_remote_json(kind)
+            raw = _load_json_file(TMP_FILES.get(kind))
+        if raw is None and kind in DATA_URLS:
+            raw = _load_remote_json(DATA_URLS[kind])
             if raw is not None:
                 try:
                     with open(TMP_FILES[kind], "w") as f:
@@ -102,7 +118,8 @@ def _ensure_data(kind):
                         mapping[str(k)] = v
             _cdn_map = mapping
             return _cdn_map
-        else:
+
+        if kind == "items":
             meta = {}
             if isinstance(raw, list):
                 for entry in raw:
@@ -115,6 +132,15 @@ def _ensure_data(kind):
             _item_meta = meta
             return _item_meta
 
+        # db
+        db_map = {}
+        if isinstance(raw, dict):
+            for entry in raw.get("items", []):
+                if isinstance(entry, dict) and entry.get("id") is not None:
+                    db_map[str(entry["id"])] = entry.get("name", "")
+        _db_items = db_map
+        return _db_items
+
 
 def get_cdn_map():
     return _ensure_data("cdn")
@@ -124,10 +150,14 @@ def get_item_meta():
     return _ensure_data("items")
 
 
+def get_db_items():
+    return _ensure_data("db")
+
+
 def trim_transparent(img: Image.Image) -> Image.Image:
     try:
         alpha = img.split()[-1]
-        alpha = alpha.point(lambda p: 255 if p >= 12 else 0)
+        alpha = alpha.point(lambda p: 255 if p >= 16 else 0)
         bbox = alpha.getbbox()
         if bbox:
             img = img.crop(bbox)
@@ -138,7 +168,9 @@ def trim_transparent(img: Image.Image) -> Image.Image:
 
 def _icon_name(item_id):
     meta = get_item_meta().get(str(item_id)) or {}
-    return meta.get("icon") if isinstance(meta, dict) else None
+    if isinstance(meta, dict):
+        return meta.get("icon")
+    return None
 
 
 def fetch_icon(item_id, client=None, prefer_character=False, prefer_weapon=False, prefer_head=False):
@@ -155,33 +187,33 @@ def fetch_icon(item_id, client=None, prefer_character=False, prefer_weapon=False
             urls.append(u)
 
     if prefer_character:
-        # ফুলবডি ক্যারেক্টার
+        # ফুলবডি ক্যারেক্টার (রেফারেন্স কার্ডের মাঝখানের মতো)
         add(f"{CHAR90_BASE}{item_id}.png")
-        add(f"{ICON90_BASE}carecter/{item_id}.png")
-        add(f"{ICON90_BASE}icons/{item_id}.png")
         add(cdn_map.get(item_id))
+        add(f"{ICON90_BASE}icons/{item_id}.png")
+        if icon_name:
+            add(f"{FF_PNG_BASE}{icon_name}.png")
+        add(f"{SHAH_ICON_BASE}{item_id}.png")
     elif prefer_head:
-        # ক্যারেক্টার হেড / অ্যাভাটার ফেস (901 ফ্রেম নয়)
+        # ব্যানারের জন্য ক্যারেক্টার হেড/ফেস (cdn.json-এ 102... = হেড)
         add(cdn_map.get(item_id))
         add(f"{ICON90_BASE}icons/{item_id}.png")
-        add(f"{ICON90_BASE}pngs/{item_id}.png")
         if icon_name:
             add(f"{FF_PNG_BASE}{icon_name}.png")
             add(f"{OBB_SPRITE_BASE}{icon_name}.png")
+        add(f"{CHAR90_BASE}{item_id}.png")
         add(f"{SHAH_ICON_BASE}{item_id}.png")
     elif prefer_weapon:
         add(cdn_map.get(item_id))
-        for tpl in GARENA_CDN:
-            add(tpl.format(id=item_id))
-        for folder in ("WEAPON", "weapon", "GUN", "gun", "WEAPONS", "weapons"):
-            add(f"{ICON90_BASE}{folder}/{item_id}.png")
-        add(f"{ICON90_BASE}icons/{item_id}.png")
-        add(f"{SHAH_ICON_BASE}{item_id}.png")
         if icon_name:
             add(f"{FF_PNG_BASE}{icon_name}.png")
             add(f"{OBB_SPRITE_BASE}{icon_name}.png")
+        add(f"{ICON90_BASE}icons/{item_id}.png")
+        add(f"{SHAH_ICON_BASE}{item_id}.png")
+        for tpl in GARENA_CDN:
+            add(tpl.format(id=item_id))
     else:
-        # সাধারণ ক্লোথ/আইটেম
+        # ক্লোথ/আইটেম (203..., 1002...)
         add(cdn_map.get(item_id))
         if icon_name:
             add(f"{FF_PNG_BASE}{icon_name}.png")
