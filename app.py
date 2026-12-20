@@ -67,6 +67,71 @@ def _lookup_or_error(uid_str: str):
         return None, make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(err)}, 500)
 
 
+def _normalize_equipment(data):
+    """iad_proto-র পুরনো বা নতুন দুটো ফরম্যাট থেকেই দরকারি লিস্ট বের করে।"""
+    equip = data.get("equipment", {}) or {}
+    pet = data.get("pet", {}) or {}
+
+    char_id = str(equip.get("equipped_character_id") or "")
+    weapon_id = str(equip.get("equipped_weapon_skin_id") or "")
+    avatar_id = str(equip.get("avatar_id") or "")
+    banner_id = str(equip.get("banner_id") or "")
+    pet_id = str(pet.get("pet_skin_id") or "")
+
+    clothes = [str(x) for x in (equip.get("clothes_ids") or []) if x]
+    weapons = [str(x) for x in (equip.get("weapon_ids") or []) if x]
+
+    all_ids = [str(x) for x in (equip.get("all_equipped_item_ids") or []) if x]
+
+    if not weapons and weapon_id:
+        weapons = [weapon_id]
+    if weapon_id and weapon_id not in weapons:
+        weapons.insert(0, weapon_id)
+
+    # পুরনো iad_proto হলে all_ids থেকে ক্যাটাগরি ধরে নেওয়া
+    if not clothes:
+        for iid in all_ids:
+            if iid.startswith(("102", "901", "902", "910", "911", "912", "913", "914",
+                               "915", "916", "917", "918", "919", "131")):
+                continue
+            if iid not in clothes:
+                clothes.append(iid)
+
+    if not char_id:
+        for iid in all_ids:
+            if iid.startswith("102"):
+                char_id = iid
+                break
+    if not weapon_id and weapons:
+        weapon_id = weapons[0]
+    if not avatar_id:
+        for iid in all_ids:
+            if iid.startswith("901"):
+                avatar_id = iid
+                break
+    if not banner_id:
+        for iid in all_ids:
+            if iid.startswith("902"):
+                banner_id = iid
+                break
+    if not pet_id:
+        for iid in all_ids:
+            if iid.startswith("131"):
+                pet_id = iid
+                break
+
+    return {
+        "char_id": char_id,
+        "weapon_id": weapon_id,
+        "avatar_id": avatar_id,
+        "banner_id": banner_id,
+        "pet_id": pet_id,
+        "clothes": clothes,
+        "weapons": weapons,
+        "all_ids": all_ids,
+    }
+
+
 @app.route("/outfit", methods=["GET", "POST"])
 def get_outfit_png():
     uid_str = _get_uid()
@@ -84,23 +149,19 @@ def get_outfit_png():
     try:
         ident = data.get("identity", {}) or {}
         prof = data.get("profile", {}) or {}
-        equip = data.get("equipment", {}) or {}
-        pet = data.get("pet", {}) or {}
-
-        char_id = str(equip.get("equipped_character_id") or "")
-        weapon_id = str(equip.get("equipped_weapon_skin_id") or "")
-        pet_id = str(pet.get("pet_skin_id") or "")
+        eq = _normalize_equipment(data)
 
         png_bytes = make_outfit_card(
             uid=uid_str,
             nickname=(ident.get("name") or "Player"),
             level=(prof.get("level") or 1),
             likes=int(prof.get("likes") or 0),
-            character_id=char_id,
-            weapon_id=weapon_id,
-            pet_id=pet_id,
-            clothes_ids=equip.get("clothes_ids", []),
-            weapon_ids=equip.get("weapon_ids", []),
+            character_id=eq["char_id"],
+            weapon_id=eq["weapon_id"],
+            pet_id=eq["pet_id"],
+            clothes_ids=eq["clothes"],
+            weapon_ids=eq["weapons"],
+            extra_ids=eq["all_ids"],
         )
 
         return Response(png_bytes, mimetype="image/png", headers={"Cache-Control": "public, max-age=300"})
@@ -129,16 +190,17 @@ def get_banner_png():
     try:
         ident = data.get("identity", {}) or {}
         prof = data.get("profile", {}) or {}
-        equip = data.get("equipment", {}) or {}
         guild = data.get("guild", {}) or {}
+        eq = _normalize_equipment(data)
 
         png_bytes = make_banner_card(
             uid=uid_str,
             nickname=(ident.get("name") or "Player"),
             level=(prof.get("level") or 1),
             guild_name=(guild.get("guild_name") or ""),
-            avatar_id=str(equip.get("avatar_id") or ""),
-            banner_id=str(equip.get("banner_id") or ""),
+            avatar_id=eq["avatar_id"],
+            character_id=eq["char_id"],
+            banner_id=eq["banner_id"],
         )
 
         return Response(png_bytes, mimetype="image/png", headers={"Cache-Control": "public, max-age=300"})
