@@ -80,10 +80,9 @@ def get_outfit_png():
         equip = data.get("equipment", {}) or {}
         pet = data.get("pet", {}) or {}
 
-        # skills থেকে character_id বাদ দিয়ে বাকিগুলো আলাদা করা
         char_id = str(equip.get("equipped_character_id") or "")
-        raw_skills = equip.get("skills", []) or []
-        skill_ids = [str(s) for s in raw_skills if str(s) != char_id]
+        weapon_id = str(equip.get("equipped_weapon_skin_id") or "")
+        pet_id = str(pet.get("pet_skin_id") or "")
 
         png_bytes = make_outfit_card(
             uid=uid_str,
@@ -92,11 +91,12 @@ def get_outfit_png():
             likes=int(prof.get("likes") or 0),
             character_id=char_id,
             outfit_id=str(equip.get("equipped_outfit_id") or ""),
-            weapon_id=str(equip.get("equipped_weapon_skin_id") or ""),
+            weapon_id=weapon_id,
             avatar_id=str(equip.get("avatar_id") or ""),
             banner_id=str(equip.get("banner_id") or ""),
-            pet_id=str(pet.get("pet_skin_id") or ""),
-            skills=skill_ids,
+            pet_id=pet_id,
+            clothes_ids=equip.get("clothes_ids", []),
+            weapon_ids=equip.get("weapon_ids", []),
         )
 
         return Response(
