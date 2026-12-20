@@ -1,6 +1,7 @@
 import json
 from flask import Flask, Response, request
 from flask_cors import CORS
+
 from iad_proto import VercelFFInfoService
 from card_maker import make_outfit_card
 
@@ -26,7 +27,7 @@ def _get_uid() -> str:
 @app.route("/", methods=["GET"])
 def root():
     return make_json_response({
-        "service": "Free Fire OB56 Player Info API (Vercel Ready)",
+        "service": "Free Fire OB56 Player Info & Outfit PNG API",
         "developer": "@SABBIR_XYZ10",
         "telegram": "https://t.me/dev_xyz1",
         "status": "online",
@@ -40,7 +41,6 @@ def root():
 @app.route("/info", methods=["GET", "POST"])
 def get_player_info():
     uid_str = _get_uid()
-
     if not uid_str or not uid_str.isdigit():
         return make_json_response({
             "status": "error",
@@ -52,57 +52,51 @@ def get_player_info():
         data = info_service.lookup_player(int(uid_str))
         return make_json_response(data, 200)
     except ValueError as val_err:
-        return make_json_response({
-            "status": "error",
-            "developer": "@SABBIR_XYZ10",
-            "message": str(val_err)
-        }, 404)
+        return make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(val_err)}, 404)
     except Exception as err:
-        return make_json_response({
-            "status": "error",
-            "developer": "@SABBIR_XYZ10",
-            "message": str(err)
-        }, 500)
+        return make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(err)}, 500)
 
 
 @app.route("/outfit", methods=["GET", "POST"])
 def get_outfit_png():
     uid_str = _get_uid()
-
     if not uid_str or not uid_str.isdigit():
         return make_json_response({
             "status": "error",
             "developer": "@SABBIR_XYZ10",
-            "message": "Valid numerical Free Fire UID is required (?uid=1704140050)"
+            "message": "Valid numerical Free Fire UID is required (?uid=9135193976)"
         }, 400)
 
-    # ১. আপনার নিজের iad_proto দিয়ে প্লেয়ার ইনফো আনা
     try:
         data = info_service.lookup_player(int(uid_str))
     except ValueError as val_err:
-        return make_json_response({
-            "status": "error",
-            "developer": "@SABBIR_XYZ10",
-            "message": str(val_err)
-        }, 404)
+        return make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(val_err)}, 404)
     except Exception as err:
-        return make_json_response({
-            "status": "error",
-            "developer": "@SABBIR_XYZ10",
-            "message": str(err)
-        }, 500)
+        return make_json_response({"status": "error", "developer": "@SABBIR_XYZ10", "message": str(err)}, 500)
 
-    # ২. কার্ড বানিয়ে PNG রিটার্ন
     try:
         ident = data.get("identity", {}) or {}
         prof = data.get("profile", {}) or {}
+        equip = data.get("equipment", {}) or {}
+
+        # সব আইটেম আইডি একত্র করা
+        extras = []
+        for v in equip.get("all_equipped_item_ids", []) or []:
+            extras.append(str(v))
+        for v in equip.get("skills", []) or []:
+            extras.append(str(v))
 
         png_bytes = make_outfit_card(
             uid=uid_str,
-            region=(ident.get("region") or "BD"),
-            nickname=(ident.get("name") or "Unknown"),
+            nickname=(ident.get("name") or "Player"),
             level=(prof.get("level") or 1),
-            likes=(prof.get("likes") or 0),
+            likes=int(prof.get("likes") or 0),
+            character_id=str(equip.get("equipped_character_id") or ""),
+            outfit_id=str(equip.get("equipped_outfit_id") or ""),
+            weapon_id=str(equip.get("equipped_weapon_skin_id") or ""),
+            avatar_id=str(equip.get("avatar_id") or ""),
+            banner_id=str(equip.get("banner_id") or ""),
+            extra_ids=extras,
         )
 
         return Response(
