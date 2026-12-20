@@ -7,15 +7,12 @@ import string
 import hmac
 import hashlib
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple, List
 
 import httpx
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 
-# ============================================================
-#  Static Free Fire Account (JWT mode) — no guest registration
-# ============================================================
 FF_ACCOUNT_CONFIG = {
     "uid": "8447357194",
     "name": "",
@@ -34,25 +31,6 @@ JWT_API_URL = "https://ff-jwt-token-api-ob56.vercel.app/jwt"
 BD_IP = "103.109.214.211"
 AES_KEY = b"4>!?DMF*4U+:T$.4"
 AES_IV = b"tru1*eN!tIC.b}j~"
-
-GEN_GgreBlob = bytes.fromhex(
-    "4747524501010100620200001052aa0d669c6a368f08338060d2ee0690053af84a41edcd3558556ec10f24f4"
-    "6c93ac64ca41a16732c46a2cb071246a79b8929032f9e1b6f4ef331bd53cabf29b09b97349a46e9863c0314e"
-    "1a0d80819fef8aabf03876b3d037db354a7ccb5c1bce96411fb3753f6f50e44c69c4ed617fa30efb8ffc0517"
-    "ff2f636739be1f304d999cfd6fd48bf69454199794c3dc88f55a4bdbd66534d5a061359cdfd1fb680cd37918"
-    "df9fdb3cf7d80067b0a3506c90063cf62b2ccec11e23913a2fd7c4ef091331967bb518a5ad1e551146b90821"
-    "be800883abadde39d6c80a5d798611466c748f075481806c5842ce45e6bd4e3368ec08fe2ec41ceb880cd862"
-    "49eb71693f79f0bccf9e590c3fae12519fe08c7a1905d0927690109e0df28574bb14847225db1a59230e6662"
-    "ed7730e15ff9a6c815cb41b420edeada735a4b03e181037c37c2c850257311df2f07b0a56e759372cbd0268e"
-    "3f13a292ee4373e38ab5096e0342a5e0d7fec6da2bbc265d74baadd2b24ee4f74862f82c21d6694bac53f8ce"
-    "80312a30068a6276a641c19b11d0305c6fe2f531ac7de578b29f543697f5c73663e6f23aa15277b6122dcd4d"
-    "4171e38f9ac0b173f39c58416a16c5c1f4a35acd065ce78f449cf538a249339e763272d458e4ed86c976591a"
-    "9c066b3a37111e44091eb6b5a795249f3e5145db022a6055f2cc675936391312f688f89627845df222a91156"
-    "555225be36f9714a0ba50246d0f003bda3c9c1292ab73b4f79635ddd023218eda93a302d79e023404c143965"
-    "44a930b98ed54771aca7fec10d095587685b473e81a9619764fad9256529dcd6e911f4f4629612287d4ee3ec"
-    "5389f6ec4ec020b0e2aac017232a9197be9e46239ce690fe5d4872b2e98e651510c971667f3aca8b59f3e9d5"
-    "0e43"
-)
 
 
 class SessionCrypto:
@@ -234,12 +212,8 @@ class VercelFFInfoService:
         self._cached_jwt = ""
         self._cached_jwt_ts = 0.0
 
-    # ---------------------------------------------------------
-    #  JWT helpers
-    # ---------------------------------------------------------
     @staticmethod
     def _decode_jwt_payload(jwt: str) -> Optional[Dict[str, Any]]:
-        """Return decoded payload of a JWT, or None if malformed."""
         try:
             parts = jwt.split(".")
             if len(parts) != 3:
@@ -256,9 +230,23 @@ class VercelFFInfoService:
         exp = payload.get("exp", 0)
         return time.time() >= (exp - buffer_sec)
 
-    # ---------------------------------------------------------
-    #  Proto / packet parsers
-    # ---------------------------------------------------------
+    @staticmethod
+    def _collect_item_ids(node: Any, out: List[int]) -> None:
+        if isinstance(node, bool):
+            return
+        if isinstance(node, int):
+            if 100_000_000 <= node <= 1_999_999_999:
+                if not (1_600_000_000 <= node <= 1_799_999_999):
+                    out.append(node)
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                if k in (24, 44):
+                    continue
+                VercelFFInfoService._collect_item_ids(v, out)
+        elif isinstance(node, (list, tuple)):
+            for v in node:
+                VercelFFInfoService._collect_item_ids(v, out)
+
     def _parse_proto_deep(self, data: bytes) -> Dict[int, Any]:
         fields: Dict[int, Any] = {}
         cursor = 0
@@ -273,6 +261,8 @@ class VercelFFInfoService:
                 break
             if wtype == 0:
                 val, cursor = BinaryFrame.read_varint(data, cursor)
+                if val is None:
+                    break
                 if fid in fields:
                     if not isinstance(fields[fid], list):
                         fields[fid] = [fields[fid]]
@@ -281,7 +271,7 @@ class VercelFFInfoService:
                     fields[fid] = val
             elif wtype == 2:
                 length, cursor = BinaryFrame.read_varint(data, cursor)
-                if length is None or cursor + length > size:
+                if length is None or length < 0 or cursor + length > size:
                     break
                 chunk = data[cursor : cursor + length]
                 cursor += length
@@ -335,9 +325,6 @@ class VercelFFInfoService:
 
         raise RuntimeError(f"Unrecognized login payload ({len(raw)}B)")
 
-    # ---------------------------------------------------------
-    #  JWT acquisition (3-tier fallback)
-    # ---------------------------------------------------------
     def fetch_jwt_from_api(self, uid: str, password: str, region: str = "BD") -> str:
         params = {"uid": uid, "pass": password, "region": region}
         resp = self.client.get(JWT_API_URL, params=params, timeout=12.0)
@@ -348,11 +335,6 @@ class VercelFFInfoService:
         raise RuntimeError(f"JWT API returned {resp.status_code}: {resp.text[:100]}")
 
     def refresh_jwt_via_grant(self) -> str:
-        """
-        Refresh JWT using pre-existing guest account (uid + password).
-        Skips MajorRegister (account already exists) — only does
-        `/oauth/guest/token/grant` → `/MajorLogin`.
-        """
         uid = FF_ACCOUNT_CONFIG["uid"]
         pwd = FF_ACCOUNT_CONFIG["password"]
 
@@ -415,11 +397,9 @@ class VercelFFInfoService:
     def get_jwt_token(self, force_refresh: bool = False) -> str:
         now = time.time()
 
-        # 0. Process-level cache
         if not force_refresh and self._cached_jwt and (now - self._cached_jwt_ts) < 900:
             return self._cached_jwt
 
-        # 1. Static JWT from config (if still valid)
         static_jwt = FF_ACCOUNT_CONFIG.get("jwt_token", "")
         if static_jwt and not force_refresh and not self._is_jwt_expired(static_jwt):
             self._cached_jwt = static_jwt
@@ -430,7 +410,6 @@ class VercelFFInfoService:
         password = FF_ACCOUNT_CONFIG["password"]
         region = FF_ACCOUNT_CONFIG.get("region", "BD")
 
-        # 2. External JWT API
         try:
             jwt = self.fetch_jwt_from_api(uid, password, region=region)
             if jwt:
@@ -440,7 +419,6 @@ class VercelFFInfoService:
         except Exception:
             pass
 
-        # 3. Local refresh via grant → MajorLogin
         try:
             jwt = self.refresh_jwt_via_grant()
             if jwt:
@@ -452,9 +430,6 @@ class VercelFFInfoService:
 
         raise RuntimeError("All JWT providers failed.")
 
-    # ---------------------------------------------------------
-    #  Player lookup (unchanged logic, just uses new JWT source)
-    # ---------------------------------------------------------
     def lookup_player(self, target_uid: int) -> Dict[str, Any]:
         jwt_token = self.get_jwt_token()
         req_pb = encode_varint((1 << 3) | 0) + encode_varint(target_uid)
@@ -525,7 +500,6 @@ class VercelFFInfoService:
         if not info_1 and not show_1:
             raise ValueError(f"Player UID {target_uid} not found or has no profile data.")
 
-        # 1. Identity & Profile
         nickname = info_1.get(3, "") or show_1.get(3, "") or "Unknown"
         region = info_1.get(5, "") or show_1.get(5, "BD")
         level = info_1.get(6, 0) or show_1.get(6, 1)
@@ -537,7 +511,6 @@ class VercelFFInfoService:
         created_ts = info_1.get(44, 0) or show_1.get(44, 0)
         last_active_ts = info_1.get(24, 0) or show_1.get(24, 0)
 
-        # 2. Account
         show_11 = parsed_show.get(11, {}) if isinstance(parsed_show.get(11), dict) else {}
         honor_score = show_11.get(1, 100) or info_1.get(67, 100)
         credit_state = "REWARD_STATE_UNCLAIMED" if honor_score >= 100 else "NORMAL"
@@ -547,19 +520,16 @@ class VercelFFInfoService:
         lang = "En"
         season_id = info_1.get(20, 0) or show_1.get(20, 0)
 
-        # 3. Rank
         br_points = info_1.get(21, 0) or show_1.get(21, 0)
         br_max_rank = info_1.get(36, 0) or show_1.get(36, 0)
         cs_points = info_1.get(14, 0) or show_1.get(14, 0)
         cs_max_rank = info_1.get(30, 0) or show_1.get(30, 0)
 
-        # 4. Pet
         pet_name = show_8.get(2, "") or "None"
         pet_level = show_8.get(3, 0)
         pet_exp = show_8.get(4, 0)
         pet_skin_id = show_8.get(6, 0)
 
-        # 5. Guild
         guild_id = show_6.get(1, 0) or info_1.get(54, 0)
         guild_name = show_6.get(2, "") or (info_1.get(13, "") if guild_id else "")
         guild_level = show_6.get(4, 0) or info_1.get(55, 0)
@@ -569,12 +539,56 @@ class VercelFFInfoService:
         leader_name = nickname if str(leader_uid) == str(target_uid) else (str(leader_uid) if leader_uid else None)
         leader_level = level if str(leader_uid) == str(target_uid) else 0
 
-        # 6. Equipment & Skills
         avatar_id = info_1.get(11, 0) or show_1.get(11, 0)
         banner_id = info_1.get(12, 0) or show_1.get(12, 0)
         char_id = show_2.get(1, 0) or info_1.get(19, 0) or show_1.get(19, 0)
         outfit_id = info_1.get(58, 0) or show_1.get(58, 0)
         weapon_skin_id = info_1.get(33, 0) or show_1.get(33, 0)
+
+        # ---- রিকার্সিভভাবে সব নেস্টেড আইটেম আইডি সংগ্রহ ----
+        raw_ids: List[int] = []
+        self._collect_item_ids(show_1, raw_ids)
+        self._collect_item_ids(show_2, raw_ids)
+        self._collect_item_ids(parsed_show.get(2, []), raw_ids)
+        self._collect_item_ids(info_1, raw_ids)
+
+        seen_ids = set()
+        uniq_ids: List[int] = []
+        for v in raw_ids:
+            if v not in seen_ids:
+                seen_ids.add(v)
+                uniq_ids.append(v)
+
+        character_ids = [v for v in uniq_ids if str(v).startswith("102")]
+        avatar_ids = [v for v in uniq_ids if str(v).startswith("901")]
+        banner_ids = [v for v in uniq_ids if str(v).startswith("902")]
+        title_ids = [v for v in uniq_ids if str(v).startswith("904")]
+        weapon_ids = [v for v in uniq_ids if str(v).startswith(("910", "911", "912", "913", "914", "915", "916", "917", "918", "919"))]
+        pet_ids = [v for v in uniq_ids if str(v).startswith("131")]
+
+        # ক্লোথ আইডি (বডি, প্যান্ট, জুতা, হেড, মাস্ক ইত্যাদি)
+        clothes_ids: List[int] = []
+        other_clothes: List[int] = []
+        for v in uniq_ids:
+            s = str(v)
+            if s.startswith(("102", "901", "902", "904", "910", "911", "912", "913", "914", "915", "916", "917", "918", "919", "131")):
+                continue
+            if s.startswith(("2", "3", "4", "5", "6", "7", "8", "9")):
+                clothes_ids.append(v)
+            else:
+                other_clothes.append(v)
+        clothes_ids.extend(other_clothes)
+
+        if not char_id and character_ids:
+            char_id = character_ids[0]
+        if not weapon_skin_id and weapon_ids:
+            weapon_skin_id = weapon_ids[0]
+        if not avatar_id and avatar_ids:
+            avatar_id = avatar_ids[0]
+        if not banner_id and banner_ids:
+            banner_id = banner_ids[0]
+        if not pet_skin_id and pet_ids:
+            pet_skin_id = pet_ids[0]
 
         skills_list = []
         if char_id:
@@ -587,14 +601,9 @@ class VercelFFInfoService:
         elif isinstance(skills_raw, dict) and skills_raw.get(2):
             skills_list.append(skills_raw.get(2))
 
-        all_equipped_item_ids = []
-        for src in [info_1, show_1]:
-            for fid in [18, 19, 32, 33, 35, 36, 48, 58]:
-                v = src.get(fid)
-                if isinstance(v, int) and v > 0:
-                    all_equipped_item_ids.append(v)
+        all_equipped_item_ids = list(set(clothes_ids + weapon_ids + character_ids + [avatar_id, banner_id, outfit_id, weapon_skin_id]))
+        all_equipped_item_ids = [x for x in all_equipped_item_ids if x]
 
-        # 7. Pass
         bp_badges = info_1.get(66, 0) or show_1.get(66, 0)
 
         def build_stat_dict(s_dict):
@@ -687,7 +696,11 @@ class VercelFFInfoService:
                 "equipped_outfit_id": outfit_id,
                 "equipped_weapon_skin_id": weapon_skin_id,
                 "skills": skills_list,
-                "all_equipped_item_ids": list(set(all_equipped_item_ids)),
+                "all_equipped_item_ids": all_equipped_item_ids,
+                "clothes_ids": clothes_ids,
+                "weapon_ids": weapon_ids,
+                "character_ids": character_ids,
+                "pet_ids": pet_ids,
             },
             "pass_and_badges": {
                 "booyah_pass_badges": bp_badges,
